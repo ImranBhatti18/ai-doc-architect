@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ai, getEmbedding, supabase } from "@/lib/clients";
+import { ai, supabase } from "@/lib/clients";
 
 export const maxDuration = 60;
 
@@ -11,12 +11,7 @@ interface MatchedChunk {
 }
 
 async function generateWithRetry(prompt: string, retries = 2): Promise<string> {
-  const models = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-3.8-flash",
-  ];
-
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
   let lastError = "Unknown error";
 
   for (const model of models) {
@@ -32,7 +27,11 @@ async function generateWithRetry(prompt: string, retries = 2): Promise<string> {
         lastError = `[${model}] ${msg}`;
 
         // Agar API key invalid ho toh foran ruk jao
-        if (msg.includes("401") || msg.includes("403") || msg.includes("API_KEY_INVALID")) {
+        if (
+          msg.includes("401") ||
+          msg.includes("403") ||
+          msg.includes("API_KEY_INVALID")
+        ) {
           throw new Error(lastError);
         }
 
@@ -56,26 +55,43 @@ export async function POST(req: Request) {
   try {
     const { question } = await req.json();
 
-    if (!question || typeof question !== "string") {
+    if (!question || !question.trim()) {
       return NextResponse.json(
-        { error: "Sawal (question) likhna zaroori hai." },
+        { error: "Question zaroori hai." },
         { status: 400 }
       );
     }
 
-    // 1. Sawal ko vector (embedding) mein badalna
-    const queryEmbedding = await getEmbedding(question);
-
-    // 2. Supabase pgvector se milte-julte chunks dhoondna
-    const { data: chunks, error } = await supabase.rpc("match_document_chunks", {
-      query_embedding: queryEmbedding,
-      match_threshold: 0.3,
-      match_count: 5,
+    // 1. User ke sawal ka embedding banana
+    const embedRes = await ai.models.embedContent({
+      model: "gemini-embedding-001",
+      contents: question.trim(),
+      config: { outputDimensionality: 768 },
     });
 
-    if (error) {
-      console.error("Supabase search error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    const queryEmbedding = embedRes.embeddings?.[0]?.values;
+    if (!queryEmbedding) {
+      return NextResponse.json(
+        { error: "Query embedding generate nahi ho saki." },
+        { status: 500 }
+      );
+    }
+
+    // 2. Supabase pgvector se relevant chunks search karna
+    const { data: chunks, error: matchError } = await supabase.rpc(
+      "match_documents",
+      {
+        query_embedding: queryEmbedding,
+        match_threshold: 0.4,
+        match_count: 5,
+      }
+    );
+
+    if (matchError) {
+      return NextResponse.json(
+        { error: `Supabase RPC error: ${matchError.message}` },
+        { status: 500 }
+      );
     }
 
     const matchedChunks = (chunks || []) as MatchedChunk[];
@@ -83,49 +99,60 @@ export async function POST(req: Request) {
     if (matchedChunks.length === 0) {
       return NextResponse.json({
         answer:
-          "Mujhe aapke uploaded documents mein is sawal se related koi maloomat nahi mili. Pehle koi relevant document upload karein.",
-        researchNotes: "No matching document chunks found in vector database.",
+          "Uploaded documents mein is sawal se related koi relevant information nahi mili.",
+        researchNotes: "No matching vector chunks found above threshold.",
         sources: [],
       });
     }
 
+    // Context tayyar karna
     const contextText = matchedChunks
       .map(
-        (c, i) =>
-          `[Source ${i + 1}: ${c.doc_name} | Match: ${(c.similarity * 100).toFixed(1)}%]\n${c.content}`
+        (chunk, i) =>
+          `[Source ${i + 1}: ${chunk.doc_name}]\n${chunk.content}`
       )
       .join("\n\n---\n\n");
 
-    // 3. AGENT 1: Research Agent
-    const researchNotes = await generateWithRetry(`You are a meticulous Technical Research Agent.
-Analyze the retrieved document excerpts below and extract ONLY the verified technical facts, definitions, and details relevant to the user's question.
-Always tag each extracted point with its [Source X: doc_name]. Do not invent anything outside the provided text.
+    // 3. Agent 1: Research Agent (sirf verified facts extract karna)
+    const researchPrompt = `You are a strict Technical Research Agent.
+Extract ONLY the verified technical facts from the provided context that answer the user's question.
+- Cite sources using [Source N: filename].
+- Do NOT invent or assume anything not present in the context.
+- Return concise bullet points.
 
-User Question: ${question}
+Context:
+${contextText}
 
-Retrieved Excerpts:
-${contextText}`);
+Question: ${question}`;
 
-    // 4. AGENT 2: Architect Agent
-    const answer = await generateWithRetry(`You are a Senior Software Architect.
-Using ONLY the verified findings from the Research Agent below, write a clear, well-structured, and actionable answer to the user's question.
-- Use bullet points or code blocks where helpful.
-- Include exact inline citations like [Source 1: doc_name].
-- If the research findings don't fully answer part of the question, state that clearly.
+    const researchNotes = await generateWithRetry(researchPrompt);
 
-User Question: ${question}
+    // 4. Agent 2: Architect Agent (structured final answer banana)
+    const architectPrompt = `You are a Senior Software Architect.
+Using ONLY the Research Agent's verified notes below, write a clear, well-structured technical answer in Markdown (use headings, bullet points, and inline code formatting where helpful).
+- Preserve source citations like [Source 1: filename].
+- If any detail is missing from the notes, briefly state that it is not specified.
 
-Research Agent Findings:
-${researchNotes}`);
+Research Notes:
+${researchNotes}
+
+User Question: ${question}`;
+
+    const answer = await generateWithRetry(architectPrompt);
+
+    const sources = matchedChunks.map((chunk) => ({
+      docName: chunk.doc_name,
+      similarity: Number((chunk.similarity * 100).toFixed(1)),
+      preview:
+        chunk.content.length > 160
+          ? chunk.content.slice(0, 160) + "..."
+          : chunk.content,
+    }));
 
     return NextResponse.json({
       answer,
       researchNotes,
-      sources: matchedChunks.map((c) => ({
-        docName: c.doc_name,
-        similarity: Number((c.similarity * 100).toFixed(1)),
-        preview: c.content.slice(0, 180) + "...",
-      })),
+      sources,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
