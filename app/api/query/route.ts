@@ -10,9 +10,14 @@ interface MatchedChunk {
   similarity: number;
 }
 
-// 503 error aane par khud retry aur fallback karne wala helper function
-async function generateWithRetry(prompt: string, retries = 3): Promise<string> {
-  const models = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"];
+async function generateWithRetry(prompt: string, retries = 2): Promise<string> {
+  const models = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+  ];
+
+  let lastError = "Unknown error";
 
   for (const model of models) {
     for (let attempt = 1; attempt <= retries; attempt++) {
@@ -24,22 +29,27 @@ async function generateWithRetry(prompt: string, retries = 3): Promise<string> {
         if (res.text) return res.text;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        const isOverloaded = msg.includes("503") || msg.includes("UNAVAILABLE");
-        const isNotFound = msg.includes("404") || msg.includes("NOT_FOUND");
+        lastError = `[${model}] ${msg}`;
 
-        if (isNotFound) break; // Agle model par shift ho jao
-
-        if (isOverloaded && attempt < retries) {
-          await new Promise((r) => setTimeout(r, attempt * 2000));
-          continue;
+        // Agar API key invalid ho toh foran ruk jao
+        if (msg.includes("401") || msg.includes("403") || msg.includes("API_KEY_INVALID")) {
+          throw new Error(lastError);
         }
-        if (model === models[models.length - 1] && attempt === retries) {
-          throw err;
+
+        // Agar model not found ho toh agle model par shift ho jao
+        if (msg.includes("404") || msg.includes("NOT_FOUND")) {
+          break;
+        }
+
+        // 503 ya 429 par 2 second ruk kar retry karo
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 2000));
         }
       }
     }
   }
-  throw new Error("Tamam models is waqt busy hain. Thori der baad try karein.");
+
+  throw new Error(lastError);
 }
 
 export async function POST(req: Request) {
