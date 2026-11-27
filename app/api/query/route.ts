@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { ai, getEmbedding, supabase } from "@/lib/clients";
 
+export const maxDuration = 60;
+
 interface MatchedChunk {
   id: number;
   doc_name: string;
