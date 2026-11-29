@@ -21,23 +21,33 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 
 async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
   const model = "gemini-3.8-flash";
+  const apiKey = process.env.GEMINI_API_KEY;
 
-  try {
-    const res = await withTimeout(
-      ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: { maxOutputTokens: 500 },
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: 500 },
       }),
-      25000,
-      `${agentName} (${model})`
-    );
-    if (res.text) return res.text;
-    throw new Error(`[${model}] Empty response received.`);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`[${model}] ${msg}`);
+      signal: AbortSignal.timeout(25000),
+    }
+  );
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw new Error(`[${model}] HTTP ${res.status}: ${data?.error?.message || JSON.stringify(data)}`);
   }
+
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) {
+    throw new Error(`[${model}] ${agentName} ne khali response bheja.`);
+  }
+
+  return text;
 }
 
 export async function POST(req: Request) {
