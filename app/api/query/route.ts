@@ -20,34 +20,24 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
-  const models = ["gemini-3.8-flash"];
-  let lastError = "Unknown error";
+  const model = "gemini-3.8-flash";
 
-  for (const model of models) {
-    try {
-      const res = await withTimeout(
-        ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: model.startsWith("gemini-3.8-flash")
-            ? { thinkingConfig: { thinkingBudget: 0 } }
-            : undefined,
-        }),
-        15000,
-        `${agentName} (${model})`
-      );
-      if (res.text) return res.text;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      lastError = `[${model}] ${msg}`;
-
-      if (msg.includes("401") || msg.includes("403") || msg.includes("API_KEY_INVALID")) {
-        throw new Error(lastError);
-      }
-    }
+  try {
+    const res = await withTimeout(
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: { maxOutputTokens: 500 },
+      }),
+      25000,
+      `${agentName} (${model})`
+    );
+    if (res.text) return res.text;
+    throw new Error(`[${model}] Empty response received.`);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`[${model}] ${msg}`);
   }
-
-  throw new Error(lastError);
 }
 
 export async function POST(req: Request) {
