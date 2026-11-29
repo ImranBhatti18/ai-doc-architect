@@ -18,7 +18,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
     ),
   ]);
 }
-
 async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
   const model = "gemini-3.8-flash";
   const apiKey = process.env.GEMINI_API_KEY;
@@ -30,9 +29,12 @@ async function generateWithRetry(prompt: string, agentName: string): Promise<str
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 500 },
+        generationConfig: {
+          maxOutputTokens: 500,
+          thinkingConfig: { thinkingBudget: 0 },
+        },
       }),
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(45000),
     }
   );
 
