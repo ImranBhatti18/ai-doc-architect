@@ -32,7 +32,7 @@ async function generateWithRetry(prompt: string, agentName: string): Promise<str
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "meta-llama/llama-3.3-70b-instruct:free",
+      model: "openrouter/free",
       messages: [{ role: "user", content: prompt }],
       max_tokens: 600,
     }),
