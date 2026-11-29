@@ -10,47 +10,37 @@ interface MatchedChunk {
   similarity: number;
 }
 
-async function generateWithRetry(prompt: string, retries = 2): Promise<string> {
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+async function generateWithRetry(prompt: string): Promise<string> {
+  const models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
   let lastError = "Unknown error";
 
   for (const model of models) {
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      try {
-        const res = await ai.models.generateContent({
-          model,
-          contents: prompt,
-        });
-        if (res.text) return res.text;
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        lastError = `[${model}] ${msg}`;
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config:
+          model.startsWith("gemini-2.5")
+            ? { thinkingConfig: { thinkingBudget: 0 } }
+            : undefined,
+      });
+      if (res.text) return res.text;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastError = `[${model}] ${msg}`;
 
-        // Agar API key invalid ho toh foran ruk jao
-        if (
-          msg.includes("401") ||
-          msg.includes("403") ||
-          msg.includes("API_KEY_INVALID")
-        ) {
-          throw new Error(lastError);
-        }
-
-        // Agar model not found ho toh agle model par shift ho jao
-        if (msg.includes("404") || msg.includes("NOT_FOUND")) {
-          break;
-        }
-
-        // 503 ya 429 par 2 second ruk kar retry karo
-        if (attempt < retries) {
-          await new Promise((r) => setTimeout(r, 2000));
-        }
+      if (
+        msg.includes("401") ||
+        msg.includes("403") ||
+        msg.includes("API_KEY_INVALID")
+      ) {
+        throw new Error(lastError);
       }
     }
   }
 
   throw new Error(lastError);
 }
-
 export async function POST(req: Request) {
   try {
     const { question } = await req.json();
