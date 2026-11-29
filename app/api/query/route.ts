@@ -18,35 +18,37 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
     ),
   ]);
 }
-async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
-  const model = "gemini-3.8-flash";
-  const apiKey = process.env.GEMINI_API_KEY;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          maxOutputTokens: 500,
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-      signal: AbortSignal.timeout(45000),
-    }
-  );
+async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw new Error("GROQ_API_KEY Vercel Environment Variables mein missing hai.");
+  }
+
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 600,
+      temperature: 0.2,
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
 
   const data = await res.json();
 
   if (!res.ok) {
-    throw new Error(`[${model}] HTTP ${res.status}: ${data?.error?.message || JSON.stringify(data)}`);
+    throw new Error(`[Groq] HTTP ${res.status}: ${data?.error?.message || JSON.stringify(data)}`);
   }
 
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const text = data?.choices?.[0]?.message?.content;
   if (!text) {
-    throw new Error(`[${model}] ${agentName} ne khali response bheja.`);
+    throw new Error(`[Groq] ${agentName} ne khali response bheja.`);
   }
 
   return text;
