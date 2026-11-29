@@ -20,7 +20,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function generateWithRetry(prompt: string, agentName: string): Promise<string> {
-  const models = ["gemini-3.8-flash", "gemini-3.5-turbo", "gemini-3.5"];
+  const models = ["gemini-3.8-flash"];
   let lastError = "Unknown error";
 
   for (const model of models) {
@@ -29,7 +29,7 @@ async function generateWithRetry(prompt: string, agentName: string): Promise<str
         ai.models.generateContent({
           model,
           contents: prompt,
-          config: model.startsWith("gemini-3.5")
+          config: model.startsWith("gemini-3.8-flash")
             ? { thinkingConfig: { thinkingBudget: 0 } }
             : undefined,
         }),
